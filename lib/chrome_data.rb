@@ -1,4 +1,5 @@
 require "chrome_data/version"
+require "chrome_data/errors"
 require "chrome_data/caching"
 require "chrome_data/base_request"
 require "chrome_data/collection_request"

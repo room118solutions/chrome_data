@@ -5,6 +5,9 @@ module ChromeData
   class BaseRequest
     API_REVISION = '7c'
 
+    # Operations used by this gem; the WSDL must describe all of them
+    REQUIRED_OPERATIONS = %w(describeVehicle getDivisions getModels getModelYears getStyles).freeze
+
     def initialize(attrs={})
       attrs.each do |k, v|
         send "#{k}=", v
@@ -59,11 +62,43 @@ module ChromeData
       end
 
       def client
-        @@client ||= LolSoap::Client.new(wsdl_body)
+        @@client ||= load_wsdl
       end
 
       def wsdl_body
-        @@wsdl_body ||= Net::HTTP.get_response(URI("http://services.chromedata.com/Description/#{API_REVISION}?wsdl")).body
+        client
+
+        @@wsdl_body
+      end
+
+      # Fetches the WSDL and builds a LolSoap::Client from it.
+      #
+      # The client is memoized for the life of the process, so the WSDL
+      # is validated first: lolsoap happily parses an error page or an empty body
+      # into a WSDL with no operations, and memoizing that would make every request
+      # fail with `KeyError: key not found: "getModels"` until the process restarts.
+      # Raising here instead means the next request tries the WSDL again.
+      def load_wsdl
+        response = Net::HTTP.get_response(wsdl_uri)
+
+        unless response.is_a?(Net::HTTPSuccess)
+          raise WsdlError, "Could not load WSDL from #{wsdl_uri}: HTTP #{response.code} #{response.message}"
+        end
+
+        client = LolSoap::Client.new(response.body.to_s)
+        missing_operations = REQUIRED_OPERATIONS - client.wsdl.operations.keys
+
+        if missing_operations.any?
+          raise WsdlError, "WSDL from #{wsdl_uri} is missing operations: #{missing_operations.join(', ')}"
+        end
+
+        @@wsdl_body = response.body
+
+        client
+      end
+
+      def wsdl_uri
+        URI("http://services.chromedata.com/Description/#{API_REVISION}?wsdl")
       end
 
       def endpoint_uri
